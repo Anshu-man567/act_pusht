@@ -16,7 +16,7 @@ SUMMARY_FIELDS = ["exec_steps", "set", "n_eps", "done_n", "done_rate", "ok_rate"
 
 # ---------------- model + env (loaded once, cached per checkpoint) ----------------
 class Setup:
-    def __init__(self, ckpt_path, device=None):
+    def __init__(self, ckpt_path, device=None, zarr_dir_path=None):
         self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")   # pass torch.device("cpu") if GPU busy
         self.policy = ACTPolicy(num_of_dofs=2).to(self.device).eval()
         _, self.ckpt = load_checkpoint(ckpt_path, self.policy, device=self.device)
@@ -27,7 +27,8 @@ class Setup:
         self.chunk_sz = extra["chunk_sz"]
         self.epoch    = self.ckpt.get("epoch")
         self.run_name = os.path.basename(os.path.dirname(ckpt_path))
-        self.ds  = CustomPushTDataset(chunk_sz=self.chunk_sz, start_epi_idx=0, last_epi_idx=0, dbg_mode=False, postprocess=stats)
+        zarr_kw  = {"zarr_dir_path": zarr_dir_path} if zarr_dir_path else {}
+        self.ds  = CustomPushTDataset(chunk_sz=self.chunk_sz, start_epi_idx=0, last_epi_idx=0, dbg_mode=False, postprocess=stats, **zarr_kw)
         self.env = gym.make("gym_pusht/PushT-v0", render_mode="rgb_array", obs_type="pixels_agent_pos")
         print("checkpoint epoch:", self.epoch, "| chunk_sz", self.chunk_sz, "| params on", next(self.policy.parameters()).device)
 
@@ -76,10 +77,10 @@ class Setup:
                     ok=bool(best >= OK_THRESHOLD), done=reached_done, steps=step)
 
 _SETUP = {}
-def get_setup(ckpt_path, device=None):
+def get_setup(ckpt_path, device=None, zarr_dir_path=None):
     if _SETUP.get("path") != ckpt_path:
         if "S" in _SETUP: _SETUP["S"].env.close()
-        _SETUP.update(path=ckpt_path, S=Setup(ckpt_path, device))
+        _SETUP.update(path=ckpt_path, S=Setup(ckpt_path, device, zarr_dir_path))
     return _SETUP["S"]
 
 # ---------------- csv + summary ----------------
@@ -127,18 +128,45 @@ def evaluate_set(S, name, kind, idxs, exec_steps, out_dir, max_steps=300, run_pa
     return rows
 
 # ---------------- plots ----------------
-def plot_bars(results, path):
-    """results: {set name: rows}. Bars = max coverage per episode, dots = last coverage."""
-    fig, axs = plt.subplots(1, len(results), figsize=(10 * len(results), 2.8), sharey=True)
-    axs = np.atleast_1d(axs)
-    for ax, (name, rows) in zip(axs, results.items()):
-        xs = [str(r["idx"]) for r in rows]; mc = np.array([r["max_cov"] for r in rows]); lc = np.array([r["last_cov"] for r in rows])
-        ax.bar(xs, mc, label="max coverage"); ax.scatter(xs, lc, c="k", s=6, zorder=3, label="last coverage")
-        ax.axhline(COV_THRESHOLD, ls="--", c="gray", lw=0.8); ax.axhline(mc.mean(), c="red", lw=1)
-        ax.set(title=f"{name}: mean max coverage {mc.mean():.2f} | mean last {lc.mean():.2f}", xlabel="episode / seed", ylim=(0, 1.05))
-        if len(xs) > 60: ax.set_xticks([])
-    axs[0].set_ylabel("coverage"); axs[0].legend(loc="lower right", fontsize=7)
-    plt.tight_layout(); plt.savefig(path, dpi=120); plt.show()
+def plot_bars(results, path, max_labels=60):
+    """results: {set name: rows}. One image per set, saved as <path stem>_<set>.png.
+       Top: max coverage per episode, in episode order.
+       Bottom: the same episodes sorted by max coverage, so you can see how the mean is made up."""
+    stem = os.path.splitext(path)[0]
+    for name, rows in results.items():
+        idx = np.array([r["idx"] for r in rows]); mc = np.array([r["max_cov"] for r in rows])
+        n, x = len(rows), np.arange(len(rows))
+        fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(max(8, 0.12 * n + 3), 6.5), sharey=True)
+
+        # ---- episode order ----
+        ax0.bar(x, mc, label="max coverage")
+        every = max(1, int(np.ceil(n / max_labels)))                       # thin the labels instead of hiding them
+        ax0.set_xticks(x[::every]); ax0.set_xticklabels(idx[::every], rotation=90, fontsize=7)
+        ax0.set(title=f"{name}: per episode | mean max coverage {mc.mean():.2f}",
+                xlabel="episode / seed", ylabel="coverage", xlim=(-1, n))
+
+        # ---- sorted by max coverage, worst to best ----
+        order = np.argsort(mc, kind="stable")
+        bars = ax1.bar(x, mc[order], label="max coverage")
+        med, mid = np.median(mc), (n - 1) / 2                              # mid = median's position in the sorted order
+        for k in {int(np.floor(mid)), int(np.ceil(mid))}:                  # 1 bar for odd n, the 2 middle ones for even n
+            bars[k].set_color("orange")
+        ax1.axvline(mid, c="orange", ls=":", lw=1)
+        ax1.annotate(f"median {med:.2f}", (mid, med), textcoords="offset points", xytext=(-6, 8), ha="right",
+                     fontsize=8, color="darkorange", fontweight="bold")
+        n_ok = int((mc >= COV_THRESHOLD).sum())
+        ax1.axvline(n - n_ok - 0.5, c="gray", ls=":", lw=0.8)              # right of this line = episodes that reach the threshold
+        ax1.set_xticks([])
+        ax1.set(title=f"{name}: sorted by max coverage | {n_ok}/{n} ({100 * n_ok / n:.0f}%) reach {COV_THRESHOLD}",
+                xlabel=f"episodes, worst to best (n={n})", ylabel="coverage", xlim=(-1, n))
+
+        for ax in (ax0, ax1):
+            ax.axhline(COV_THRESHOLD, ls="--", c="gray", lw=0.8)
+            ax.axhline(mc.mean(), c="red", lw=1, label=f"mean {mc.mean():.2f}")
+            ax.set_ylim(0, 1.05)
+        ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), fontsize=8, ncol=4, frameon=False)   # below the plot, off the bars
+        out = stem if stem.endswith(f"_{name}") else f"{stem}_{name}"     # eval_exec16_random.png stays as is
+        plt.tight_layout(); plt.savefig(f"{out}.png", dpi=120); plt.show()
 
 def plot_sweep(summary, set_names, path):
     fig, axs = plt.subplots(1, 2, figsize=(11, 3.4))

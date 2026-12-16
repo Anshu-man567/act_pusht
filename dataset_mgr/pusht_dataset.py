@@ -3,6 +3,10 @@ from torch.utils.data import Dataset, DataLoader
 import zarr
 import numpy as np
 import sys
+from pathlib import Path
+
+# <repo root>/pusht_cchi_v7_replay.zarr, independent of the cwd (config.yaml can override it)
+DEFAULT_ZARR_PATH = str(Path(__file__).resolve().parents[1] / "pusht_cchi_v7_replay.zarr")
 
 '''
 Dataset: from: https://docs.pytorch.org/tutorials/beginner/basics/data_tutorial.html#creating-a-custom-dataset-for-your-file
@@ -27,7 +31,7 @@ class CustomPushTDataset(Dataset):
                  dbg_mode=True,
                  preprocess=False,
                  postprocess=None,
-                 zarr_dir_path="/home/anshu-man567/PycharmProjects/MyImpl/MyACT/act_impl/pusht_cchi_v7_replay.zarr"):
+                 zarr_dir_path=DEFAULT_ZARR_PATH):
 
         self.zarr_dir_path = zarr_dir_path
         self.zarr_root = zarr.open(zarr_dir_path, mode='r')

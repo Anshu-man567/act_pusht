@@ -1,0 +1,24 @@
+# Default config for training ACT on PushT (eval params stay inline in the notebook).
+# Relative paths are resolved against the repo root (act_impl/), so the cwd doesn't matter.
+# NOTE: write floats in exponent form with a dot (5.0e-5, not 5e-5), else PyYAML reads them as strings.
+
+dataset:
+  zarr_path: pusht_cchi_v7_replay.zarr
+
+model:
+  num_of_dofs: 2          # PushT agent is a point robot -> (x, y)
+  chunk_sz: 100           # k, number of actions predicted per chunk
+  hidden_dim: 512
+  beta: 10.0              # KL weight in the loss
+
+train:
+  batch_size: 8
+  lr: 5.0e-5              # 3e-4 has been working well
+  weight_decay: 1.0e-4
+  n_epochs: 10            # epochs to run THIS time (on top of the resumed epoch, if resuming)
+  train_episodes: [0, 150]    # [start, last], both inclusive
+  val_episodes: [151, 151]
+  ckpt_dir: checkpoints
+  resume_from: checkpoints/dec14_0252_ep0-150_lr5e-5_resume-dec14_0007-best_e35to70_steps81130to162260/best.pt   # null to train from scratch
+  snap_every: 20          # save last.pt every N epochs
+  viz_every: null         # plot val predictions every N epochs, null -> only on the last epoch
