@@ -1,6 +1,7 @@
 import torch.distributions as dist
 from torch.distributions import Normal, kl_divergence
 import torch.nn as nn
+import torch
 
 class CustomLossFn(nn.Module):
     def __init__(self, beta=10.0, batch_size=5, vector_dim=32):

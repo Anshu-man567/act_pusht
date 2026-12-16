@@ -17,6 +17,7 @@ NOTE: The below one is written to handle batch sizes!!
 import torch
 import torch.nn as nn
 from sine_embeds import get_sinusoid_encoding_table
+from torch.autograd import Variable
 
 class CVAE_Encoder(nn.Module):
     def __init__(self,

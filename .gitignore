@@ -1,2 +1,12 @@
 .ipynb_checkpoints
 archive
+
+# result outputs
+checkpoints/
+rollouts/
+plot.png
+rollout.gif
+__pycache__/
+
+# dataset (downloadable, see README)
+pusht_cchi_v7_replay.zarr/

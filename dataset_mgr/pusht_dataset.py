@@ -1,3 +1,4 @@
+import torch
 from torch.utils.data import Dataset, DataLoader
 import zarr
 import numpy as np
@@ -22,6 +23,7 @@ class CustomPushTDataset(Dataset):
                  chunk_sz=100,
                  start_epi_idx=-1,
                  last_epi_idx=-1,
+                 device=None,
                  dbg_mode=True,
                  preprocess=False,
                  postprocess=None,
@@ -32,6 +34,7 @@ class CustomPushTDataset(Dataset):
         self.chunk_sz = chunk_sz
         self.episode_ends = self.zarr_root['meta']['episode_ends'][:]
         self.dbg_mode = dbg_mode
+        self.device = device
 
         self.start_epi_idx = start_epi_idx
         self.start_abs_idx = 0  # default init
@@ -51,16 +54,16 @@ class CustomPushTDataset(Dataset):
         # self.last_abs_idx = self.last_abs_idx - 100  # -- limit the sampling from dataset to only include chunks that have 100 samples
 
         self.all_states = torch.tensor(self.zarr_root['data']['state'][
-                                       self.start_abs_idx:self.last_abs_idx])  # [agent_x, agent_y, block_x, block_y, block_angle]
+                                       self.start_abs_idx:self.last_abs_idx]).to(self.device)  # [agent_x, agent_y, block_x, block_y, block_angle]
         self.all_actions = torch.tensor(
-            self.zarr_root['data']['action'][self.start_abs_idx:self.last_abs_idx])  # Absolute [X, Y] targets
+            self.zarr_root['data']['action'][self.start_abs_idx:self.last_abs_idx]).to(self.device)  # Absolute [X, Y] targets
         self.all_cam_inputs = torch.tensor(self.zarr_root['data']['img'][self.start_abs_idx:self.last_abs_idx]).permute(
-            0, 3, 1, 2)  # R, G, B
+            0, 3, 1, 2) # .to(self.device)  # R, G, B
 
         # Applying ImageNet's preprocessing setp by default!
         # img = img.float() / 255.0                       # uint8 [0, 255] -> [0, 1]
-        self.mean_cam_input = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
-        self.stddev_cam_input = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+        self.mean_cam_input = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1) # .to(self.device)
+        self.stddev_cam_input = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1) # .to(self.device)
         # img = (img - mean) / std
         self.all_cam_inputs = (self.all_cam_inputs.float() / 255. - self.mean_cam_input) / self.stddev_cam_input
 
@@ -72,19 +75,19 @@ class CustomPushTDataset(Dataset):
             # Code to parse the tuple with the joint and action
             f32 = dict(dtype=torch.float32)
             self.norm_scale = float(postprocess.get("scale", 10.))  # NEW
-            self.mean_joint_state = torch.as_tensor(postprocess["state_mean"], **f32)
-            self.mean_action = torch.as_tensor(postprocess["action_mean"], **f32)
+            self.mean_joint_state = torch.as_tensor(postprocess["state_mean"], **f32).to(self.device)
+            self.mean_action = torch.as_tensor(postprocess["action_mean"], **f32).to(self.device)
 
-            self.stddev_joint_state = torch.as_tensor(postprocess["state_std"], **f32).clamp(min=1e-2)
-            self.stddev_action = torch.as_tensor(postprocess["action_std"], **f32).clamp(min=1e-2)
+            self.stddev_joint_state = torch.as_tensor(postprocess["state_std"], **f32).clamp(min=1e-2).to(self.device)
+            self.stddev_action = torch.as_tensor(postprocess["action_std"], **f32).clamp(min=1e-2).to(self.device)
 
             self.apply_preprocess()
         elif preprocess:
-            self.mean_joint_state = self.all_states.mean(dim=0)[:2]
-            self.mean_action = self.all_actions.mean(dim=0)
+            self.mean_joint_state = self.all_states.mean(dim=0)[:2].to(self.device)
+            self.mean_action = self.all_actions.mean(dim=0).to(self.device)
 
-            self.stddev_joint_state = self.all_states.std(dim=0)[:2].clamp(min=1e-2)
-            self.stddev_action = self.all_actions.std(dim=0).clamp(min=1e-2)
+            self.stddev_joint_state = self.all_states.std(dim=0)[:2].clamp(min=1e-2).to(self.device)
+            self.stddev_action = self.all_actions.std(dim=0).clamp(min=1e-2).to(self.device)
 
             self.apply_preprocess()
 
@@ -157,12 +160,12 @@ class CustomPushTDataset(Dataset):
         action_end = min(abs_idx + self.chunk_sz,
                          epi_end + 1) - self.start_abs_idx  # _1 because of python splicing shenanigans
         action_len = action_end - t_idx
-        action_chunk = torch.zeros((self.chunk_sz, self.all_actions.shape[-1]), dtype=torch.float32)
+        action_chunk = torch.zeros((self.chunk_sz, self.all_actions.shape[-1]), dtype=torch.float32).to(self.device)
         if self.dbg_mode:
             print("action stats bef", action_len, action_end, epi_end, abs_idx)
         action_chunk[:action_len] = self.all_actions[t_idx:action_end]
         # print("action stats", action_len, action_end)
-        is_pad = torch.zeros(self.chunk_sz, dtype=torch.bool)
+        is_pad = torch.zeros(self.chunk_sz, dtype=torch.bool).to(self.device)
         is_pad[action_len:] = True  # NOTE: not consumed yet -- ACTPolicy.forward/CVAE_Encoder don't take is_pad
 
         if self.dbg_mode:

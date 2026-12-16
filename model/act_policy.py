@@ -6,12 +6,12 @@ from cvae_decoder import CVAE_Decoder
 
 
 class ACTPolicy(nn.Module):
-    def __init__(self, num_of_dofs=2):
+    def __init__(self, num_of_dofs=2, hidden_dim=512):
         super(ACTPolicy, self).__init__()
         self.num_of_dofs = num_of_dofs
-
-        self.cvae_encoder = CVAE_Encoder(num_of_dofs=self.num_of_dofs)
-        self.cvae_decoder = CVAE_Decoder(num_of_dofs=self.num_of_dofs)
+        self.hidden_dim = hidden_dim
+        self.cvae_encoder = CVAE_Encoder(num_of_dofs=self.num_of_dofs, hidden_dim=self.hidden_dim)
+        self.cvae_decoder = CVAE_Decoder(num_of_dofs=self.num_of_dofs, hidden_dim=self.hidden_dim)
 
     def forward(self, joint_pos, cam_input, action_seq):
         batch_size = action_seq.shape[0]
