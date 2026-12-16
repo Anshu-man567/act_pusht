@@ -10,3 +10,11 @@ __pycache__/
 
 # dataset (downloadable, see README)
 pusht_cchi_v7_replay.zarr/
+
+# personal notes (kept local only)
+NOTES.md
+img.png
+img_1.png
+
+# personal notes, own local repo
+notes/
