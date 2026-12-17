@@ -32,8 +32,9 @@ class Setup:
         self.env = gym.make("gym_pusht/PushT-v0", render_mode="rgb_array", obs_type="pixels_agent_pos")
         print("checkpoint epoch:", self.epoch, "| chunk_sz", self.chunk_sz, "| params on", next(self.policy.parameters()).device)
 
-    def out_dir(self, run_past_done=False, max_eps=None):          # one folder shared by all tests, so runs get reused
-        d = f"rollouts/{self.run_name}/ckpt{self.epoch}" + ("_pastdone" if run_past_done else "") + (f"_n{max_eps}" if max_eps else "")
+    def out_dir(self, run_past_done=False, max_eps=None, blank_img=False):   # one folder shared by all tests, so runs get reused
+        d = (f"rollouts/{self.run_name}/ckpt{self.epoch}" + ("_pastdone" if run_past_done else "") + (f"_n{max_eps}" if max_eps else "")
+             + ("_blankimg" if blank_img else ""))                  # own folder, so ablation csv's never mix with normal ones
         os.makedirs(d, exist_ok=True); return d
 
     def reset_exact(self, state, seed=0):                          # places the block exactly (installed reset misplaces it)
@@ -46,9 +47,10 @@ class Setup:
         obs, *_ = self.env.step(hold)                              # one no-op step so obs is the env's own 96x96 image
         return obs
 
-    def run_episode(self, name, kind, idx, exec_steps, max_steps=300, run_past_done=False, seed=0):
+    def run_episode(self, name, kind, idx, exec_steps, max_steps=300, run_past_done=False, seed=0, blank_img=False):
         """kind 'dataset': idx = dataset episode, started from the demo's first frame (reset_exact).
-           kind 'seeds'  : idx = env seed, plain random env.reset(seed=idx)."""
+           kind 'seeds'  : idx = env seed, plain random env.reset(seed=idx).
+           blank_img     : ablation, feed an all-zero image to check the policy actually uses the camera."""
         assert exec_steps <= self.chunk_sz, f"EXEC_STEPS {exec_steps} > chunk_sz {self.chunk_sz}"
         ds, env = self.ds, self.env
         if kind == "dataset":
@@ -62,6 +64,8 @@ class Setup:
         with torch.no_grad():
             while not done and step < max_steps:
                 cam, jp = ds.prep_obs(obs)
+                if blank_img:                                                       # zeros after normalisation = flat mean-colour image
+                    cam = torch.zeros_like(cam)
                 a, _, _ = self.policy.decode(cam_input=cam.to(self.device), joint_pos=jp.to(self.device))
                 chunk = ds.to_pixels(a.permute(1, 0, 2)[0]).numpy()                 # [chunk_sz, 2] in pixels
                 for k in range(exec_steps):                                         # run several actions, then replan
@@ -101,9 +105,10 @@ def summarize(name, exec_steps, rows):
                 mean_max_reward=round(float(mr.mean()), 4))
 
 def print_summary(s, extra=""):
-    print(f"EXEC_STEPS {s['exec_steps']:3d} [{s['set']:7s}] n {s['n_eps']:3d} | DONE {s['done_n']:3d} ({s['done_rate']*100:3.0f}%) | "
-          f"OK {s['ok_rate']*100:3.0f}% | max cov mean {s['mean_max_cov']:.3f} med {s['median_max_cov']:.3f} | "
-          f"last cov mean {s['mean_last_cov']:.3f} | max reward mean {s['mean_max_reward']:.3f} {extra}")
+    # DONE = coverage crossed 0.95 (env's success), OK = reward >= 0.95 (reward = coverage / 0.95 capped at 1, so coverage >= ~0.90)
+    print(f"EXEC_STEPS {s['exec_steps']:3d} [{s['set']:7s}] n {s['n_eps']:3d} | DONE(cov>{COV_THRESHOLD}) {s['done_n']:3d} ({s['done_rate']*100:3.0f}%) | "
+          f"OK(reward>={OK_THRESHOLD}) {s['ok_rate']*100:3.0f}% | max coverage mean {s['mean_max_cov']:.3f} med {s['median_max_cov']:.3f} | "
+          f"last coverage mean {s['mean_last_cov']:.3f} | max reward mean {s['mean_max_reward']:.3f} {extra}")
 
 def pick(idxs, max_n=None):                                        # evenly spaced subsample for fast coarse runs
     idxs = list(idxs)
@@ -112,24 +117,30 @@ def pick(idxs, max_n=None):                                        # evenly spac
 
 # ---------------- one (set, EXEC_STEPS) run: rollout + save + resume ----------------
 def evaluate_set(S, name, kind, idxs, exec_steps, out_dir, max_steps=300, run_past_done=False,
-                 resume=True, max_eps=None, verbose=False):
-    path = f"{out_dir}/eval_exec{exec_steps}_{name}.csv"
+                 resume=True, max_eps=None, verbose=False, blank_img=False):
+    assert blank_img == out_dir.endswith("_blankimg"), "pass the same blank_img to S.out_dir(...) and evaluate_set(...)"
+    ids  = pick(idxs, max_eps)
+    path = f"{out_dir}/eval_exec{exec_steps}_{name}_{min(ids)}-{max(ids)}.csv"   # range in the name, so different seed sets never share a file
+    old  = f"{out_dir}/eval_exec{exec_steps}_{name}.csv"                       # pre-range naming: adopt it only if it holds exactly these episodes
+    if resume and not os.path.exists(path) and os.path.exists(old) and [r["idx"] for r in load_rows(old)] == ids:
+        os.rename(old, path)
     t0 = time.time()
-    if resume and os.path.exists(path):
+    if resume and os.path.exists(path) and [r["idx"] for r in load_rows(path)] == ids:
         rows, src = load_rows(path), "loaded"
     else:
-        rows = [S.run_episode(name, kind, i, exec_steps, max_steps, run_past_done) for i in pick(idxs, max_eps)]
+        rows = [S.run_episode(name, kind, i, exec_steps, max_steps, run_past_done, blank_img=blank_img) for i in ids]
         write_rows(path, rows, FIELDS); src = f"| {time.time() - t0:.0f}s"
     print_summary(summarize(name, exec_steps, rows), src)
     if verbose:
         for r in rows:
-            print(f"   {name} {r['idx']:4d}  max cov {r['max_cov']:.3f} @ {r['max_cov_step']:3d}  last {r['last_cov']:.3f}  "
-                  f"{'OK' if r['ok'] else '  '} {'DONE' if r['done'] else '    '} steps {r['steps']}")
+            print(f"   {name} {r['idx']:4d}  coverage: max {r['max_cov']:.3f} @ step {r['max_cov_step']:3d}, last {r['last_cov']:.3f}  |  "
+                  f"reward: max {r['max_reward']:.3f} @ step {r['best_step']:3d}  |  "
+                  f"{'OK' if r['ok'] else '  '} {'DONE' if r['done'] else '    '}  steps {r['steps']}")
     return rows
 
 # ---------------- plots ----------------
 def plot_bars(results, path, max_labels=60):
-    """results: {set name: rows}. One image per set, saved as <path stem>_<set>.png.
+    """results: {set name: rows}. One image per set, saved as <path stem>_<set>_<first idx>-<last idx>.png (same naming as the csv's).
        Top: max coverage per episode, in episode order.
        Bottom: the same episodes sorted by max coverage, so you can see how the mean is made up."""
     stem = os.path.splitext(path)[0]
@@ -165,7 +176,8 @@ def plot_bars(results, path, max_labels=60):
             ax.axhline(mc.mean(), c="red", lw=1, label=f"mean {mc.mean():.2f}")
             ax.set_ylim(0, 1.05)
         ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), fontsize=8, ncol=4, frameon=False)   # below the plot, off the bars
-        out = stem if stem.endswith(f"_{name}") else f"{stem}_{name}"     # eval_exec16_random.png stays as is
+        base = stem[:-len(f"_{name}")] if stem.endswith(f"_{name}") else stem   # eval_exec16_random.png -> eval_exec16
+        out = f"{base}_{name}_{idx.min()}-{idx.max()}"
         plt.tight_layout(); plt.savefig(f"{out}.png", dpi=120); plt.show()
 
 def plot_sweep(summary, set_names, path):

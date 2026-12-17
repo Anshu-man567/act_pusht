@@ -1,1 +1,132 @@
-# act_pusht
+# ACT on PushT: a from-scratch reimplementation
+
+Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)) rebuilt
+from scratch in PyTorch and trained on the PushT task. 
+
+![rollout](assets/outputs/epi158_ckpt69_exec16_max1.00_final1.00.gif)
+
+## Results
+
+**Setup:** Model trained on demo episode indices 0–150 for 70 epochs of PushT dataset (see Setup). 
+Actions are executed open-loop in chunks of `EXEC_STEPS=16`, with **no temporal ensembling** (see Roadmap). 
+An episode counts as a success when coverage reaches 0.95 at any step (the env's own `terminated`
+signal). The next column counts episodes whose gym reward reaches 0.95 at any step; since
+reward = coverage / 0.95 (clipped to 1), that corresponds to coverage ≥ ~0.90.
+
+| Eval set | Episodes | Success (cov ≥ 0.95) | Reward ≥ 0.95 | Mean max coverage | Median max coverage |
+|---|---|---|---|---|---|
+| Train demos | 150 | 42% (63/150) | 80% (120/150) | 0.88 | 0.94 |
+| Held-out demos | 55 | 38% (21/55) | 58% (32/55) | 0.75 | 0.94 |
+| Random env seeds (1000–1199) | 200 | 29% (58/200) | 64% (128/200) | 0.77 | 0.93 |
+| **Test seeds (2000–2199)** | 200 | **30% (59/200)** | **60% (120/200)** | **0.76** | **0.93** |
+
+<!-- run the test seeds ONCE with the final ckpt + EXEC_STEPS, never used for any choices.
+     That row is your honest headline number. -->
+
+### Rollouts
+| Success | Success | Success | Success | Failure |
+|---|---|---|---|---|
+| ![](assets/outputs/epi72_ckpt69_exec16_max1.00_final1.00.gif) | ![](assets/outputs/epi171_ckpt69_exec16_max1.00_final1.00_seed0.gif) | ![](assets/outputs/epi194_ckpt69_exec16_max1.00_final1.00_seed0.gif) | ![](assets/outputs/epi198_ckpt69_exec16_max1.00_final1.00.gif) | ![](assets/outputs/epi161_ckpt69_exec16_max0.71_final0.00.gif) |
+| episode 72 (train) | episode 171 (held-out) | episode 194 (held-out) | episode 198 (held-out) | episode 161 (held-out): reaches 0.71 coverage, then pushes the block away |
+
+### Per-episode coverage
+![held-out](assets/outputs/eval_exec16_heldout_151-205.png)
+<!-- 1-2 lines of interpretation: median 0.94 vs mean 0.75, i.e. most episodes nearly
+     solve the task and the mean is dragged down by a tail of ~10 near-zero episodes -->
+
+### Ablation: does the policy use the camera?
+With only 9 image tokens (see Model), the policy could in principle ignore the image and act
+on the agent position alone. To test this, the same checkpoint is evaluated with every camera
+frame replaced by a blank (all-zero, post-normalisation) image (`BLANK_IMG = True` in
+`evaluate_model.ipynb`), same episodes, same `EXEC_STEPS=16`.
+
+| Eval set | Image | Success (cov ≥ 0.95) | Reward ≥ 0.95 | Mean max coverage | Median max coverage |
+|---|---|---|---|---|---|
+| Train demos | normal | 42% (63/150) | 80% (120/150) | 0.88 | 0.94 |
+| Train demos | **blank** | **0% (0/150)** | **0% (0/150)** | 0.09 | 0.01 |
+| Held-out demos | normal | 38% (21/55) | 58% (32/55) | 0.75 | 0.94 |
+| Held-out demos | **blank** | **0% (0/55)** | **0% (0/55)** | 0.12 | 0.04 |
+
+Without the image the policy never solves a single episode, even on the demos it was trained on.
+The 9 image tokens are what carry the block's pose; the policy is not just replaying memorised
+agent trajectories from the joint position.
+
+![held-out, blank image](assets/outputs/eval_exec16_heldout_151-205_blankimg.png)
+
+### Observations
+<!-- honest, short bullets -->
+- Failure modes: TODO (e.g. reaches high coverage and then overshoots / pushes the block off)
+- Train vs held-out gap: TODO
+- EXEC_STEPS: TODO (one line from your sweep: replanning more often vs less often)
+- Why validation loss isn't used for model selection: the CVAE's training loss sees the demo's
+  actions through the encoder, while validation decodes from the prior, and L1 against a single
+  demo penalises equally valid alternative pushes. Rollout coverage is the metric that matters.
+
+## Model
+<!-- short: 3-4 sentences + 1 figure; link the paper for details -->
+- CVAE: a transformer encoder compresses (joint position + action chunk) into a latent `z`
+  (training only); at inference `z` comes from the prior (zeros).
+- A ResNet18 backbone plus a transformer encoder-decoder ([DETR](https://arxiv.org/abs/2005.12872)-style) maps camera image + agent
+  position + `z` to a chunk of k=100 future actions.
+- Loss: MSE on actions (padded steps masked out) + β·KL (β=10). Note: the paper uses L1 here.
+  <!-- TODO: one line on why MSE (or what changes with L1) once you've looked into it -->
+
+- Changes from the paper for PushT: 1 camera at 96×96 instead of 4 at 480×640, a 2-DoF point
+  agent instead of 2×7 joints, hidden_dim 512. ResNet18 downsamples by 32, so each image becomes
+  a 3×3 feature map: **9 image tokens** for the transformer instead of 4 × 300 (15×20) = 1200 in the paper.
+
+## Roadmap / not yet implemented
+- [ ] **Temporal ensembling**: query the policy every step and average overlapping chunk
+      predictions with exponential weights. Inference-only, so it reuses the current checkpoint;
+      the next release will report before/after on the same test seeds.
+- [ ] Optimization: also mask padded actions inside the CVAE encoder (`is_pad` as a key padding
+      mask, as in the original ACT). The loss already ignores padded steps; this would only stop
+      the encoder attending to them for samples near the end of an episode.
+- [ ] Ablation: L1 vs MSE action loss. Train two otherwise identical runs and compare rollout
+      coverage on the same held-out seeds (the paper uses L1; this implementation uses MSE).
+      The paper's only justification (Sec. IV-C) is: *"We use L1 loss for reconstruction instead
+      of the more common L2 loss: we noted that L1 loss leads to more precise modeling of the
+      action sequence."* It reports no ablation for this, so the comparison here would be new evidence.
+- [ ] TODO: anything else you deliberately skipped
+
+## Setup
+Tested with Python 3.12 and CUDA 13.0 (PyTorch build), with these versions:
+```
+pip install torch==2.11.0 torchvision==0.26.0 numpy==2.2.6 "zarr==2.18.7" \
+            gymnasium==1.3.0 gym-pusht==0.1.6 pymunk==6.11.0 \
+            matplotlib==3.11.1 imageio==2.37.4 pillow==12.3.0 pyyaml==6.0.3 \
+            scipy==1.18.0 scikit-image==0.26.0
+```
+- `zarr` must stay on 2.x: the dataset is in zarr v2 format and the code uses the v2 API.
+- `pymunk` is pinned because gym-pusht's physics (and the custom block reset in `eval_helper.py`) depends on it.
+- `scipy` is only needed for the start-state analysis in `evaluate_model.ipynb`.
+**Dataset:** the PushT demos released by the Diffusion Policy authors (206 episodes, 25,650 frames, ~31 MB).
+From the repo root:
+```
+curl -L -o pusht.zip https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip
+unzip -q pusht.zip && mv pusht/pusht_cchi_v7_replay.zarr . && rm -rf pusht pusht.zip
+```
+Or download it manually from [diffusion-policy.cs.columbia.edu/data/training/pusht.zip](https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip),
+unzip it, and move `pusht/pusht_cchi_v7_replay.zarr` into the repo root. To keep it somewhere
+else, set `dataset.zarr_path` in `config.yaml`.
+
+## Usage
+- **Configure:** `config.yaml` (dataset path, model and training hyperparameters)
+- **Train:** `train_model.ipynb`
+- **Roll out one episode / seed:** `rollout.ipynb` (saves a gif, plots path vs demo)
+- **Evaluate many episodes, EXEC_STEPS sweeps:** `evaluate_model.ipynb`
+
+## Repo layout
+| Path | What |
+|---|---|
+| `model/` | CVAE encoder, decoder, sine embeddings, ACT policy, loss |
+| `dataset_mgr/` | zarr-backed PushT dataset, data plotting helpers |
+| `model_eval_helper/` | checkpoint save/load, rollout eval + plots |
+| `config.yaml`, `config_parser.py` | config file and loader |
+| `assets/outputs/` | gifs and plots used in this README |
+
+## References
+- Zhao et al., *Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware* (ACT), 2023: [paper](https://arxiv.org/abs/2304.13705), [code](https://github.com/tonyzhaozh/act)
+- Carion et al., *End-to-End Object Detection with Transformers* (DETR), ECCV 2020: [paper](https://arxiv.org/abs/2005.12872), [code](https://github.com/facebookresearch/detr). ACT's encoder-decoder and learned query tokens follow DETR
+- Chi et al., *Diffusion Policy*, 2023 (source of the PushT dataset)
+- [gym-pusht](https://github.com/huggingface/gym-pusht)
