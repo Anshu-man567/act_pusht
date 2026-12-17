@@ -22,7 +22,7 @@ reward = coverage / 0.95 (clipped to 1), that corresponds to coverage ≥ ~0.90.
 
 | Eval set                     | Episodes | Success (cov ≥ 0.95) | Reward ≥ 0.95 (cov ≥ 0.90) | Mean max coverage | Median max coverage |
 |------------------------------|----------|---|----------------------------|---|---|
-| Train demos (0–149)          | 150      | 42% (63/150) | 80% (120/150)              | 0.88 | 0.94 |
+| Train demos (0–150)          | 151      | 42% (64/151) | 80% (121/151)              | 0.88 | 0.94 |
 | Held-out demos (151–205)     | 55       | 38% (21/55) | 58% (32/55)                | 0.75 | 0.94 |
 | Random env seeds (1000–1199) | 200      | 29% (58/200) | 64% (128/200)              | 0.77 | 0.93 |
 | **Test seeds (2000–2199)**   | 200      | **30% (59/200)** | **60% (120/200)**          | **0.76** | **0.93** |
@@ -73,8 +73,8 @@ frame replaced by a blank (all-zero, post-normalisation) image (`BLANK_IMG = Tru
 
 | Eval set | Image | Success (cov ≥ 0.95) | Reward ≥ 0.95 | Mean max coverage | Median max coverage |
 |---|---|---|---|---|---|
-| Train demos | normal | 42% (63/150) | 80% (120/150) | 0.88 | 0.94 |
-| Train demos | **blank** | **0% (0/150)** | **0% (0/150)** | 0.09 | 0.01 |
+| Train demos | normal | 42% (64/151) | 80% (121/151) | 0.88 | 0.94 |
+| Train demos | **blank** | **0% (0/151)** | **0% (0/151)** | 0.09 | 0.01 |
 | Held-out demos | normal | 38% (21/55) | 58% (32/55) | 0.75 | 0.94 |
 | Held-out demos | **blank** | **0% (0/55)** | **0% (0/55)** | 0.12 | 0.04 |
 
