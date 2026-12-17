@@ -9,7 +9,18 @@ from scratch in PyTorch and trained on the PushT task.
   This repo trains on the [human demos released by Diffusion Policy](https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip)
   ([Chi et al., 2023](https://arxiv.org/abs/2303.04137)) and evaluates in [gym-pusht](https://github.com/huggingface/gym-pusht).
 
-<img src="assets/outputs/epi158_ckpt69_exec16_max1.00_final1.00.gif" alt="rollout" width="300">
+<table>
+  <tr>
+    <td align="center"><img src="assets/outputs/epi72_ckpt69_exec16_max1.00_final1.00.gif" width="220"><br><sub>✅ ep 72 · train</sub></td>
+    <td align="center"><img src="assets/outputs/epi158_ckpt69_exec16_max1.00_final1.00.gif" width="220"><br><sub>✅ ep 158 · held-out</sub></td>
+    <td align="center"><img src="assets/outputs/epi171_ckpt69_exec16_max1.00_final1.00_seed0.gif" width="220"><br><sub>✅ ep 171 · held-out</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/outputs/epi194_ckpt69_exec16_max1.00_final1.00_seed0.gif" width="220"><br><sub>✅ ep 194 · held-out</sub></td>
+    <td align="center"><img src="assets/outputs/epi198_ckpt69_exec16_max1.00_final1.00.gif" width="220"><br><sub>✅ ep 198 · held-out</sub></td>
+    <td align="center"><img src="assets/outputs/epi161_ckpt69_exec16_max0.71_final0.00.gif" width="220"><br><sub>❌ ep 161 · held-out<br>peaks at 0.71 coverage, then pushes the block away</sub></td>
+  </tr>
+</table>
 
 ## Results
 
@@ -28,12 +39,6 @@ reward = coverage / 0.95 (clipped to 1), that corresponds to coverage ≥ ~0.90.
 | **Test seeds (2000–2199)**   | 200      | **30% (59/200)** | **60% (120/200)**          | **0.76** | **0.93** |
 
 
-### Rollouts
-| Success | Success | Success | Success | Failure |
-|---|---|---|---|---|
-| ![](assets/outputs/epi72_ckpt69_exec16_max1.00_final1.00.gif) | ![](assets/outputs/epi171_ckpt69_exec16_max1.00_final1.00_seed0.gif) | ![](assets/outputs/epi194_ckpt69_exec16_max1.00_final1.00_seed0.gif) | ![](assets/outputs/epi198_ckpt69_exec16_max1.00_final1.00.gif) | ![](assets/outputs/epi161_ckpt69_exec16_max0.71_final0.00.gif) |
-| episode 72 (train) | episode 171 (held-out) | episode 194 (held-out) | episode 198 (held-out) | episode 161 (held-out): reaches 0.71 coverage, then pushes the block away |
-
 ### Per-episode results on the held-out set
 ![held-out](assets/outputs/eval_exec16_heldout_151-205.png)
 On the held-out set (i.e., episodes 151–205 of the PushT dataset), the model **nearly completes the task (cov. ≥ 0.90) in 58%** of episodes.
@@ -42,7 +47,7 @@ The gap between the median (0.94) and the mean (0.75) suggests that most episode
 
 ### Observations
 - Failure modes: the policy can reach high coverage and then push the block back off the target
-  (episode 161 above peaks at 0.71 and ends at 0.00); the policy has no "task done, stop" output, so it keeps acting after the block is placed.
+  (episode 161 in the rollouts at the top peaks at 0.71 and ends at 0.00); the policy has no "task done, stop" output, so it keeps acting after the block is placed.
 - Train vs held-out gap: success is similar (42% vs 38%), but near-success (cov ≥ 0.90) drops from
   80% to 58% and mean max coverage from 0.88 to 0.75, so held-out failures are fewer near-misses
   and more episodes that never get going.
