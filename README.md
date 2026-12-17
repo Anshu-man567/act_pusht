@@ -49,21 +49,21 @@ The gap between the median (0.94) and the mean (0.75) suggests that most episode
 - Why validation loss isn't used for model selection: the CVAE's training loss sees the demo's
   actions through the encoder, while validation decodes from the prior, and MSE (or L1) against a single
   demo penalises equally valid alternative pushes. Rollout coverage is the metric that matters.
-<!-- TODO: EXEC_STEPS: one line from the sweep (replanning more often vs less often) -->
+<!-- TODO: EXEC_STEPS: one line from the sweep (replanning more often vs less often result comparisons) -->
 
 ## Model
-<!-- short: 3-4 sentences + 1 figure; link the paper for details -->
-- CVAE Encoder: a transformer encoder compresses (joint position + action chunk) into a latent `z`
-  (training only); at inference `z` comes from the prior (zeros).
-- CVAE Decoder: A ResNet18 vision backbone plus a transformer encoder-decoder ([DETR](https://arxiv.org/abs/2005.12872)-style) maps camera image + agent
-  position + `z` to a chunk of k=100 future actions.
+<a href="assets/act_architecture.png"><img src="assets/act_architecture.png" alt="ACT architecture (Zhao et al., 2023, Fig. 11)" align="right" width="300"></a>
+
+- CVAE Encoder: a transformer encoder compresses (joint position + action chunk) into a latent `z`  (training only); at inference `z` comes from the prior (zeros).
+- CVAE Decoder: A ResNet18 vision backbone plus a transformer encoder-decoder ([DETR](https://arxiv.org/abs/2005.12872)-style) maps camera image + agent position + `z` to a chunk of k=100 future actions.
 - Loss: MSE on actions (padded steps masked out) + β·KL (β=10). Note: the paper uses L1 here.
   <!-- TODO: one line on why MSE (or what changes with L1) once you've looked into it -->
 - Training Setup: The model trains both the CVAE Encoder & Decoder to predict the next action chunk to carry out.
 - Inference Setup: only the CVAE Decoder runs, with `z = 0` (the prior mean).
-- Changes from the paper for PushT: 1 camera at 96×96 instead of 4 at 480×640, a 2-DoF point
-  agent instead of 2×7 joints, hidden_dim 512. ResNet18 downsamples by 32, so each image becomes
-  a 3×3 feature map: **9 image tokens** for the transformer instead of 4 × 300 (15×20) = 1200 in the paper.
+- Changes from the paper for PushT: 1 camera at 96×96 instead of 4 at 480×640, a 2-DoF point agent instead of 2×7 joints, hidden_dim 512. ResNet18 downsamples by 32, so each image becomes a 3×3 feature map: **9 image tokens** for the transformer instead of 4 × 300 (15×20) = 1200 in the paper.
+
+<sub>Figure: ACT architecture from Zhao et al., 2023 (Fig. 11); click to enlarge.</sub>
+<br clear="right">
 
 ## Ablation: does the policy use the camera?
 With only 9 image tokens (see Model), the policy could in principle ignore the image and act
@@ -97,7 +97,6 @@ agent trajectories from the joint position.
       The paper's only justification (Sec. IV-C) is: *"We use L1 loss for reconstruction instead
       of the more common L2 loss: we noted that L1 loss leads to more precise modeling of the
       action sequence."* It reports no ablation for this, so the comparison here would be new evidence.
-- [ ] TODO: anything else you deliberately skipped
 
 ## Setup
 Tested with Python 3.12 and CUDA 13.0 (PyTorch build), with these versions:
