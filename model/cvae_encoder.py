@@ -62,7 +62,10 @@ class CVAE_Encoder(nn.Module):
 
     def reparametrize(self, mu, logvar):
         std = logvar.div(2).exp()                            # this one first divides all var's by 2 and the exponentiates
-        eps = Variable(std.data.new(std.size()).normal_())   # Get's the size of #std, creates an new uninitialied tensor, fill in place drawn from N(0, 1)
+        # TODO (Anshu-man567): Variable is a no-op since PyTorch 0.4 (it does NOT make eps trainable; that's nn.Parameter).
+        #  eps must stay plain noise (grads flow via mu/std = the reparam trick). Replace with eps = torch.randn_like(std)
+        #  and drop the `from torch.autograd import Variable` import.
+        eps = Variable(std.data.new(std.size()).normal_())   # Gets the size of #std, creates a new uninitialized tensor, fill in place drawn from N(0, 1)
         return mu + std * eps
 
     def forward(self, joint_pos, action_seq):
@@ -95,16 +98,15 @@ class CVAE_Encoder(nn.Module):
         z_distn = self.linear_layer_4(full_output)  # (bs, dim_to_downproject_cls_out)
         half = self.dim_to_downproject_cls_out // 2  # split the feature dim (not batch dim) in two
         z_mean = z_distn[:, :half]
+        # NOTE: despite the name, z_std holds log(sigma^2) (the log-variance), not the std.
+        # Why predict the log-variance: linear_layer_4 outputs an unconstrained real number, but a
+        # variance must be > 0. Reading the output as log(var) means exp() maps any value to a valid
+        # positive variance, so no clamping / softplus is needed, and the KL term (which has a
+        # log(var) in it) can use it directly. Downstream: reparametrize() does std = exp(logvar / 2),
+        # and loss_fn takes it as z_logvar. An output of 0 means var = 1, i.e. the N(0, I) prior.
         z_std = z_distn[:, half:]
 
-        # print("half shape", z_distn.shape, z_mean.shape, z_std.shape)
-
-        # Do the reparmeterization, ie the random value needs to be restricted
-        # TODO (Anshu-man567): Fix this after reading up on reparam trick
-        # z = z_mean + torch.rand() * z_std
-
         z = self.reparametrize(z_mean, z_std)
-        # print("enc outs", z.size(), z_mean.size(), z_std.size())
 
         return z, z_mean, z_std
 

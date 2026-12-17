@@ -15,9 +15,6 @@ class ACTPolicy(nn.Module):
 
     def forward(self, joint_pos, cam_input, action_seq):
         batch_size = action_seq.shape[0]
-        z_var = torch.zeros([batch_size, 1, 32])
-        z_mean = torch.ones([batch_size, 1, 32])
-        z_std = torch.zeros([batch_size, 1, 32])
 
         z_var, z_mean, z_std = self.cvae_encoder(joint_pos=joint_pos, action_seq=action_seq)
 
@@ -32,7 +29,9 @@ class ACTPolicy(nn.Module):
 
         batch_size = joint_pos.shape[0]
         z_var = torch.zeros([batch_size, 1, 32], device=dev)
-        z_mean = torch.ones([batch_size, 1, 32], device=dev)
+        z_mean = torch.zeros([batch_size, 1, 32], device=dev)
+        # passing zeros, as the loss fn assumes it to be log of variance
+        # as the var = I, logvar = 0
         z_std = torch.zeros([batch_size, 1, 32], device=dev)
 
         action = self.cvae_decoder(var_z=z_var, joint_pos=joint_pos, cam_input=cam_input)
