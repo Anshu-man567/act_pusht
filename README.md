@@ -1,7 +1,6 @@
 # ACT on PushT: a from-scratch reimplementation
 
 Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)), a generative model for
-visuomotor control (in: camera images, agent position; out: actions), rebuilt from scratch in PyTorch and
 adapted to the PushT dataset (see Model for what changed from the paper).
 
 - **ACT** is a Conditional VAE with a DETR-style transformer decoder. From the current observation (image and agent position), it predicts
@@ -85,15 +84,15 @@ Time per env step, including the policy calls (PushT runs at 10 Hz, i.e. 100 ms 
 | GPU | 1.6 ms (~610 Hz) | 6.1 ms (~164 Hz) |
 | CPU | 3.2 ms (~309 Hz) | 31.6 ms (~32 Hz) |
 
-**Operation count:** one policy call is **4.04 G multiply-adds (MACs)**, i.e. 8.08 GFLOPs.
+**Operation count:** one policy call is **4.04 G multiply-adds (MACs)**, i.e. 8.08 GFLOPs (1 MAC = 2 FLOPs).
 
-| Part | What it does | MACs |
+| Part | What it does | Multiply-adds per call (millions of MACs) |
 |---|---|---|
-| ResNet18 backbone | 96×96 image → 3×3×512 feature map (9 image tokens) | 333 M |
-| Transformer encoder | 4 layers over 11 tokens (9 image + agent position + `z`) | 191 M |
-| Transformer decoder | 7 layers over the 100 action queries, cross-attending to the encoder output | 3,515 M |
-| Input/output projections | agent position, `z` and the 100 output actions | 0.1 M |
-| **Total** | | **4,039 M** |
+| ResNet18 backbone | 96×96 image → 3×3×512 feature map (9 image tokens) | 333 |
+| Transformer encoder | 4 layers over 11 tokens (9 image + agent position + `z`) | 191 |
+| Transformer decoder | 7 layers over the 100 action queries, cross-attending to the encoder output | 3,515 |
+| Input/output projections | agent position, `z` and the 100 output actions | 0.1 |
+| **Total** | | **4,039** |
 
 Even on CPU with replanning every step, the policy runs about 3× faster than real time, so temporal
 ensembling (see Roadmap) is affordable. Preprocessing adds only 0.15–0.3 ms per call; nearly all the
