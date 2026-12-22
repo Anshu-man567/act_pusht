@@ -1,13 +1,16 @@
 # ACT on PushT: a from-scratch reimplementation
 
-Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)) rebuilt
-from scratch in PyTorch and trained on the PushT task.
+Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)), a generative model for
+visuomotor control (in: camera images, agent position; out: actions), rebuilt from scratch in PyTorch and
+adapted to the PushT dataset (see Model for what changed from the paper).
 
 - **ACT** is a Conditional VAE with a DETR-style transformer decoder. From the current observation (image and agent position), it predicts
   a chunk of future actions covering several timesteps (chunk size = 100) at once, instead of one action per step.
 - **PushT** is a 2D task where a point agent must push a T-shaped block onto a fixed target pose (the green region).
   This repo trains on the [human demos released by Diffusion Policy](https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip)
   ([Chi et al., 2023](https://arxiv.org/abs/2303.04137)) and evaluates in [gym-pusht](https://github.com/huggingface/gym-pusht).
+- **Inference**: 4.04 G MACs per policy call; 4.6 ms on a laptop RTX 4060 GPU (30 ms on CPU), well within
+  PushT's 10 Hz control loop (see [Inference speed](#inference-speed)).
 
 <table>
   <tr>
@@ -21,6 +24,10 @@ from scratch in PyTorch and trained on the PushT task.
     <td align="center"><img src="assets/outputs/epi161_ckpt69_exec16_max0.71_final0.00.gif" width="220"><br><sub>❌ ep 161 · held-out<br>peaks at 0.71 coverage, then pushes the block away</sub></td>
   </tr>
 </table>
+
+**Contents:** [Results](#results) · [Inference speed](#inference-speed) · [Model](#model) ·
+[Ablation](#ablation-does-the-policy-use-the-camera) · [Roadmap](#roadmap--not-yet-implemented) ·
+[Setup](#setup) · [Usage](#usage) · [Repo layout](#repo-layout) · [References](#references)
 
 ## Results
 
@@ -40,10 +47,12 @@ reward = coverage / 0.95 (clipped to 1), that corresponds to coverage ≥ ~0.90.
 
 
 ### Per-episode results on the held-out set
-![held-out](assets/outputs/eval_exec16_heldout_151-205.png)
+<a href="assets/outputs/eval_exec16_heldout_151-205.png"><img src="assets/outputs/eval_exec16_heldout_151-205.png" alt="Per-episode max coverage on the held-out set" align="right" width="380"></a>
+
 On the held-out set (i.e., episodes 151–205 of the PushT dataset), the model **nearly completes the task (cov. ≥ 0.90) in 58%** of episodes.
 On average, it reaches a maximum coverage of **75%** of the target region.
 The gap between the median (0.94) and the mean (0.75) suggests that most episodes nearly solve the task, and the mean is dragged down by a tail of ~10 near-zero episodes.
+<br clear="right">
 
 ### Observations
 - Failure modes: the policy can reach high coverage and then push the block back off the target
@@ -55,6 +64,40 @@ The gap between the median (0.94) and the mean (0.75) suggests that most episode
   actions through the encoder, while validation decodes from the prior, and MSE (or L1) against a single
   demo penalises equally valid alternative pushes. Rollout coverage is the metric that matters.
 <!-- TODO: EXEC_STEPS: one line from the sweep (replanning more often vs less often result comparisons) -->
+
+## Inference speed
+Measured on a laptop: RTX 4060 Laptop GPU, Ryzen 7 7840HS (8 threads), PyTorch 2.11 + CUDA 13.0.
+Batch size 1, as in rollouts; 20 warm-up calls, then 300 timed runs (CUDA synchronised). Model: 83.6 M parameters.
+Code: the last cell of `rollout.ipynb`.
+
+| What | Median (ms) | p95 (ms) |
+|---|---|---|
+| Model only, GPU | 4.62 | 8.11 |
+| Policy call, GPU (normalise inputs → decode → actions in pixels) | 4.76 | 8.15 |
+| Model only, CPU | 30.03 | 31.65 |
+| Policy call, CPU | 30.30 | 31.54 |
+| Env step (gym-pusht, pixel observations, no `render()`) | 1.34 | 1.55 |
+
+Time per env step, including the policy calls (PushT runs at 10 Hz, i.e. 100 ms per step):
+
+| | Replan every 16 steps (current) | Replan every step (needed for temporal ensembling) |
+|---|---|---|
+| GPU | 1.6 ms (~610 Hz) | 6.1 ms (~164 Hz) |
+| CPU | 3.2 ms (~309 Hz) | 31.6 ms (~32 Hz) |
+
+**Operation count:** one policy call is **4.04 G multiply-adds (MACs)**, i.e. 8.08 GFLOPs.
+
+| Part | What it does | MACs |
+|---|---|---|
+| ResNet18 backbone | 96×96 image → 3×3×512 feature map (9 image tokens) | 333 M |
+| Transformer encoder | 4 layers over 11 tokens (9 image + agent position + `z`) | 191 M |
+| Transformer decoder | 7 layers over the 100 action queries, cross-attending to the encoder output | 3,515 M |
+| Input/output projections | agent position, `z` and the 100 output actions | 0.1 M |
+| **Total** | | **4,039 M** |
+
+Even on CPU with replanning every step, the policy runs about 3× faster than real time, so temporal
+ensembling (see Roadmap) is affordable. Preprocessing adds only 0.15–0.3 ms per call; nearly all the
+time is the model. The GPU p95 tail (8 ms vs a 4.6 ms median) is typical laptop-GPU jitter.
 
 ## Model
 <a href="assets/act_architecture.png"><img src="assets/act_architecture.png" alt="ACT architecture (Zhao et al., 2023, Fig. 11)" align="right" width="300"></a>
@@ -83,12 +126,11 @@ frame replaced by a blank (all-zero, post-normalisation) image (`BLANK_IMG = Tru
 | Held-out demos | normal | 38% (21/55) | 58% (32/55) | 0.75 | 0.94 |
 | Held-out demos | **blank** | **0% (0/55)** | **0% (0/55)** | 0.12 | 0.04 |
 
-Without the image the policy never solves a single episode, even on the demos it was trained on.
+Without the image, the policy never solves a single episode, even on the demos it was trained on.
 The 9 image tokens are what carry the block's pose; the policy is not just replaying memorised
 agent trajectories from the joint position.
 
 ![held-out, blank image](assets/outputs/eval_exec16_heldout_151-205_blankimg.png)
-
 
 ## Roadmap / not yet implemented
 - [ ] **Temporal ensembling**: query the policy every step and average overlapping chunk
@@ -102,6 +144,20 @@ agent trajectories from the joint position.
       The paper's only justification (Sec. IV-C) is: *"We use L1 loss for reconstruction instead
       of the more common L2 loss: we noted that L1 loss leads to more precise modeling of the
       action sequence."* It reports no ablation for this, so the comparison here would be new evidence.
+- [ ] **Input augmentation**: get more out of the 151 training demos (and train longer without
+      overfitting) by perturbing the inputs each time a sample is loaded. Two kinds, in order of
+      expected payoff:
+      - *Image-only random shift/crop* (Diffusion Policy on PushT: random 84×84 crop of the 96×96
+        frame, center crop at rollout). The agent position and actions stay unchanged; the few-pixel
+        shift acts as noise, so the policy can't memorise exact pixel positions.
+      - *Geometric augmentation with a matching trajectory* (as in some 3D-tracking work): apply the
+        same transform to the image, agent position and action chunk, and drop samples that leave the
+        512×512 workspace. Since the green target is fixed in the frame, a shift or rotation of the scene
+        changes the task; only target-preserving transforms are valid, e.g. a mirror about the
+        T-target's axis of symmetry.
+
+      Colour/sharpness jitter is low priority: the PushT renders have fixed colours and
+      lighting, so there is little visual variation to be robust to.
 
 ## Setup
 Tested with Python 3.12 and CUDA 13.0 (PyTorch build), with these versions:
