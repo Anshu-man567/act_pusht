@@ -1,8 +1,13 @@
 # ACT on PushT: a from-scratch reimplementation
 
-Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)), a generative model for
-visuomotor control (in: camera images, joint positions; out: a sequence of future actions), rebuilt from
-scratch in PyTorch and adapted to the PushT dataset (see Model for what changed from the paper).
+[Results](#results) · [Inference speed](#inference-speed) · [Model](#model) ·
+[Ablation](#ablation-does-the-policy-use-the-camera) · [Roadmap](#roadmap--not-yet-implemented) ·
+[Setup](#setup) · [Usage](#usage) · [Repo layout](#repo-layout) · [References](#references)
+
+Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)) is a generative policy for
+visuomotor control: it looks at a camera image and the agent's position, and predicts the next sequence of
+actions. This repo rebuilds it from scratch in PyTorch and adapts it to the PushT dataset (see Model for what
+changed from the paper).
 
 - **ACT** is a Conditional VAE with a DETR-style transformer decoder. From the current observation (image and agent position), it predicts
   a chunk of future actions covering several timesteps (chunk size = 100) at once, instead of one action per step.
@@ -24,10 +29,6 @@ scratch in PyTorch and adapted to the PushT dataset (see Model for what changed 
     <td align="center"><img src="assets/outputs/epi161_ckpt69_exec16_max0.71_final0.00.gif" width="220"><br><sub>❌ ep 161 · held-out<br>peaks at 0.71 coverage, then pushes the block away</sub></td>
   </tr>
 </table>
-
-**Contents:** [Results](#results) · [Inference speed](#inference-speed) · [Model](#model) ·
-[Ablation](#ablation-does-the-policy-use-the-camera) · [Roadmap](#roadmap--not-yet-implemented) ·
-[Setup](#setup) · [Usage](#usage) · [Repo layout](#repo-layout) · [References](#references)
 
 ## Results
 
