@@ -1,7 +1,8 @@
 # ACT on PushT: a from-scratch reimplementation
 
 Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)), a generative model for
-adapted to the PushT dataset (see Model for what changed from the paper).
+visuomotor control (in: camera images, joint positions; out: a sequence of future actions), rebuilt from
+scratch in PyTorch and adapted to the PushT dataset (see Model for what changed from the paper).
 
 - **ACT** is a Conditional VAE with a DETR-style transformer decoder. From the current observation (image and agent position), it predicts
   a chunk of future actions covering several timesteps (chunk size = 100) at once, instead of one action per step.
@@ -154,9 +155,8 @@ agent trajectories from the joint position.
         512×512 workspace. Since the green target is fixed in the frame, a shift or rotation of the scene
         changes the task; only target-preserving transforms are valid, e.g. a mirror about the
         T-target's axis of symmetry.
-
-      Colour/sharpness jitter is low priority: the PushT renders have fixed colours and
-      lighting, so there is little visual variation to be robust to.
+<!-- Colour/sharpness jitter is low priority: the PushT renders have fixed colours and
+     lighting, so there is little visual variation to be robust to. -->
 
 ## Setup
 Tested with Python 3.12 and CUDA 13.0 (PyTorch build), with these versions:
