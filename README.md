@@ -6,13 +6,13 @@
 
 Action Chunking Transformer ([Zhao et al., 2023](https://arxiv.org/abs/2304.13705)) is a generative policy for
 visuomotor control: it looks at a camera image and the agent's position, and predicts the next sequence of
-actions. This repo rebuilds it from scratch in PyTorch and adapts it to the PushT dataset (see Model for what
+actions. This repo rebuilds it from scratch in PyTorch and adapts it to the PushT dataset (see [Model](#model) for what
 changed from the paper).
 
 - **ACT** is a Conditional VAE with a DETR-style transformer decoder. From the current observation (image and agent position), it predicts
   a chunk of future actions covering several timesteps (chunk size = 100) at once, instead of one action per step.
 - **PushT** is a 2D task where a point agent must push a T-shaped block onto a fixed target pose (the green region).
-  This repo trains on the [human demos released by Diffusion Policy](https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip)
+  This repo trains on the [demos released by Diffusion Policy](https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip)
   ([Chi et al., 2023](https://arxiv.org/abs/2303.04137)) and evaluates in [gym-pusht](https://github.com/huggingface/gym-pusht).
 - **Inference**: 4.04 G MACs per policy call; 4.6 ms on a laptop RTX 4060 GPU (30 ms on CPU), well within
   PushT's 10 Hz control loop (see [Inference speed](#inference-speed)).
@@ -33,18 +33,18 @@ changed from the paper).
 ## Results
 
 **Setup:**
-The model is trained for 70 epochs on demo episodes 0–150 of the PushT dataset (see Model for more details).
-At inference, the model predicts the actions for the next 100 timesteps (the action chunk), and the first 16 of these (`EXEC_STEPS=16`) are executed open-loop, with **no temporal ensembling** (see Roadmap).
+The model is trained for 70 epochs on demo episodes 0–150 of the PushT dataset (see [Model](#model) for more details).
+At inference, the model predicts the actions for the next 100 timesteps (the action chunk), and the first 16 of these (`EXEC_STEPS=16`) are executed open-loop, with **no temporal ensembling** (see [Roadmap](#roadmap--not-yet-implemented)).
 An episode counts as a success when coverage reaches 0.95 at any step (the env's own `terminated`
 signal). The next column counts episodes whose gym reward reaches 0.95 at any step; since
 reward = coverage / 0.95 (clipped to 1), that corresponds to coverage ≥ ~0.90.
 
-| Eval set                     | Episodes | Success (cov ≥ 0.95) | Reward ≥ 0.95 (cov ≥ 0.90) | Mean max coverage | Median max coverage |
-|------------------------------|----------|---|----------------------------|---|---|
-| Train demos (0–150)          | 151      | 42% (64/151) | 80% (121/151)              | 0.88 | 0.94 |
-| Held-out demos (151–205)     | 55       | 38% (21/55) | 58% (32/55)                | 0.75 | 0.94 |
-| Random env seeds (1000–1199) | 200      | 29% (58/200) | 64% (128/200)              | 0.77 | 0.93 |
-| **Test seeds (2000–2199)**   | 200      | **30% (59/200)** | **60% (120/200)**          | **0.76** | **0.93** |
+| Eval set                 | Episodes | Success (cov ≥ 0.95) | Reward ≥ 0.95 (cov ≥ 0.90) | Mean max coverage | Median max coverage |
+|--------------------------|----------|---|---------------------------|-------------------|---------------------|
+| Train demos (0–150)      | 151      | 42% (64/151) | 80% (121/151)             | 0.88              | 0.94                |
+| Held-out demos (151–205) | 55       | 38% (21/55) | 58% (32/55)               | 0.75              | 0.94                |
+| Random env seeds (1000–1199) | 200      | 29% (58/200) | 64% (128/200)             | 0.77              | 0.93                |
+| Test seeds (2000–2199)   | 200      | 30% (59/200) | 60% (120/200)          | 0.76              | 0.93              |
 
 
 ### Per-episode results on the held-out set
@@ -97,7 +97,7 @@ Time per env step, including the policy calls (PushT runs at 10 Hz, i.e. 100 ms 
 | **Total** | | **4,039** |
 
 Even on CPU with replanning every step, the policy runs about 3× faster than real time, so temporal
-ensembling (see Roadmap) is affordable. Preprocessing adds only 0.15–0.3 ms per call; nearly all the
+ensembling (see [Roadmap](#roadmap--not-yet-implemented)) is affordable. Preprocessing adds only 0.15–0.3 ms per call; nearly all the
 time is the model. The GPU p95 tail (8 ms vs a 4.6 ms median) is typical laptop-GPU jitter.
 
 ## Model
@@ -108,14 +108,16 @@ time is the model. The GPU p95 tail (8 ms vs a 4.6 ms median) is typical laptop-
 - Loss: MSE on actions (padded steps masked out) + β·KL (β=10). Note: the paper uses L1 here.
   <!-- TODO: one line on why MSE (or what changes with L1) once you've looked into it -->
 - Training Setup: The model trains both the CVAE Encoder & Decoder to predict the next action chunk to carry out.
-- Inference Setup: only the CVAE Decoder runs, with `z = 0` (the prior mean).
-- Changes from the paper for PushT: 1 camera at 96×96 instead of 4 at 480×640, a 2-DoF point agent instead of 2×7 joints, hidden_dim 512. ResNet18 downsamples by 32, so each image becomes a 3×3 feature map: **9 image tokens** for the transformer instead of 4 × 300 (15×20) = 1200 in the paper.
+- Inference Setup: only the CVAE Decoder runs, as the generative half of the CVAE: it turns a latent `z` into an action chunk. It sets `z` to the prior's mean (`z = 0`) instead of sampling `z ~ N(0, I)`, so the policy outputs one deterministic, "most typical" action chunk for the given observation.
+
+### Changes from the paper for PushT
+One 96×96 input image instead of four 480×640 cameras, and a 2-DoF point agent instead of 2×7 joints; the transformer sizes match the paper (hidden_dim 512). ResNet18 downsamples by 32, so each image becomes a 3×3 feature map: **9 image tokens** for the transformer instead of 4 × 300 (15×20) = 1200 in the paper.
 
 <sub>Figure: ACT architecture from Zhao et al., 2023 (Fig. 11); click to enlarge.</sub>
 <br clear="right">
 
 ## Ablation: does the policy use the camera?
-With only 9 image tokens (see Model), the policy could in principle ignore the image and act
+With only 9 image tokens (see [Model](#model)), the policy could in principle ignore the image and act
 on the agent position alone. To test this, the same checkpoint is evaluated with every camera
 frame replaced by a blank (all-zero, post-normalisation) image (`BLANK_IMG = True` in
 `evaluate_model.ipynb`), same episodes, same `EXEC_STEPS=16`.
